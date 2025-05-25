@@ -48,7 +48,7 @@ struct Cli {
 fn compute_xxh3(path: &Path) -> Result<String, CustomError> {
     let mut file = File::open(path)?;
     let mut hasher = Xxh64::new(0);
-    let mut buffer = [0; 2 * 1024 * 1024]; // 1MB缓冲
+    let mut buffer = [0; 2 * 1024 * 1024]; // 2MB缓冲
 
     loop {
         let bytes_read = file.read(&mut buffer)?;

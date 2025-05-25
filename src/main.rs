@@ -36,7 +36,11 @@ impl From<io::Error> for CustomError {
 }
 
 #[derive(Parser, Debug)]
-#[clap(version = "1.0", author = "Your Name <your.email@example.com>")]
+#[clap(
+    version = "1.0",
+    author = "MoYan <moyanjdc@moyanjdc.top>",
+    about = "Rename files in a directory to avoid duplicates"
+)]
 struct Cli {
     #[clap(required = true)]
     directory: String,
@@ -45,7 +49,7 @@ struct Cli {
     verbose: bool,
 }
 
-fn compute_xxh3(path: &Path) -> Result<String, CustomError> {
+fn compute_xxh64(path: &Path) -> Result<String, CustomError> {
     let mut file = File::open(path)?;
     let mut hasher = Xxh64::new(0);
     let mut buffer = [0; 2 * 1024 * 1024]; // 2MB缓冲
@@ -67,8 +71,7 @@ fn process_file(
     hash_map: &mut HashMap<String, String>,
     verbose: &bool,
 ) -> Result<(), CustomError> {
-    let hash_str = compute_xxh3(path)?;
-    let first_eight = &hash_str[..8];
+    let hash_str = compute_xxh64(path)?;
 
     if let Some(existing) = hash_map.get(&hash_str) {
         if *verbose {
@@ -89,7 +92,7 @@ fn process_file(
         .map(|s| format!(".{}", s))
         .unwrap_or_default();
 
-    let new_path = path.with_file_name(format!("{}{}", first_eight, ext));
+    let new_path = path.with_file_name(format!("{}{}", hash_str, ext));
 
     fs::rename(path, &new_path).map_err(|e| {
         CustomError::RenameError(format!(

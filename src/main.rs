@@ -178,7 +178,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let total_files = count_files(Path::new(&args.directory)).unwrap_or(0);
     let pb = ProgressBar::new(total_files as u64);
     let style = ProgressStyle::default_bar()
-        .template("[{elapsed_precise}] {bar:40.cyan/blue} {pos}/{len} (ETA: {eta}) {msg}")? // 添加{msg}
+        .template("{msg} [{elapsed_precise}] {bar:40.cyan/blue} {pos}/{len} (ETA: {eta}) ")? // 添加{msg}
         .progress_chars("=> ");
     pb.set_style(style);
 

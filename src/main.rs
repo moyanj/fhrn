@@ -61,10 +61,7 @@ fn compute_xxh3(path: &Path) -> Result<String, CustomError> {
     Ok(format!("{:x}", hash))
 }
 
-fn process_file(
-    path: &Path,
-    hash_map: &mut HashMap<String, String>,
-) -> Result<(), CustomError> {
+fn process_file(path: &Path, hash_map: &mut HashMap<String, String>) -> Result<(), CustomError> {
     let hash_str = compute_xxh3(path)?;
     let first_eight = &hash_str[..8];
 
@@ -85,14 +82,7 @@ fn process_file(
         .map(|s| format!(".{}", s))
         .unwrap_or_default();
 
-    let mut new_path = path.with_file_name(format!("{}{}", first_eight, ext));
-    let mut counter = 1;
-
-    while new_path.exists() {
-        let new_filename = format!("{}_{}{}", first_eight, counter, ext);
-        new_path = path.with_file_name(new_filename);
-        counter += 1;
-    }
+    let new_path = path.with_file_name(format!("{}{}", first_eight, ext));
 
     fs::rename(path, &new_path).map_err(|e| {
         CustomError::RenameError(format!(
@@ -105,16 +95,16 @@ fn process_file(
 
     hash_map.insert(hash_str, new_path.to_string_lossy().into_owned());
 
-    println!(
-        "Renamed: {} -> {}",
-        path.display(),
-        new_path.display()
-    );
+    println!("Renamed: {} -> {}", path.display(), new_path.display());
 
     Ok(())
 }
 
-fn process_directory(dir: &str, hash_map: &mut HashMap<String, String>) -> Result<(), CustomError> {
+fn process_directory(
+    dir: &str,
+    hash_map: &mut HashMap<String, String>,
+    verbose: &bool,
+) -> Result<(), CustomError> {
     let dir_path = Path::new(dir);
     let dir_iter = fs::read_dir(dir_path)?;
 
@@ -135,6 +125,7 @@ fn process_directory(dir: &str, hash_map: &mut HashMap<String, String>) -> Resul
             if let Err(e) = process_directory(
                 path.to_str().ok_or(CustomError::InvalidPath)?,
                 hash_map,
+                verbose,
             ) {
                 eprintln!("{}", e);
             }
@@ -153,6 +144,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let mut hash_map = HashMap::new();
-    process_directory(&args.directory, &mut hash_map)?;
+    process_directory(&args.directory, &mut hash_map, &args.verbose)?;
     Ok(())
 }

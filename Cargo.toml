@@ -5,7 +5,8 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4.5.32", features = ["derive"] }
-xxhash-rust = { version = "0.8.15", features = ["xxh3"] }
+indicatif = "0.17.11"
+xxhash-rust = { version = "0.8.15", features = ["xxh64"] }
 
 [profile.release]
 lto = true

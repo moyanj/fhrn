@@ -1,4 +1,5 @@
 use clap::Parser;
+use indicatif::{ProgressBar, ProgressStyle};
 use std::{
     collections::HashMap,
     error::Error,
@@ -7,7 +8,7 @@ use std::{
     io::{self, Read},
     path::Path,
 };
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh64::Xxh64;
 
 #[derive(Debug)]
 enum CustomError {
@@ -46,8 +47,8 @@ struct Cli {
 
 fn compute_xxh3(path: &Path) -> Result<String, CustomError> {
     let mut file = File::open(path)?;
-    let mut hasher = Xxh3::new();
-    let mut buffer = [0; 32768]; // 增大缓冲区大小
+    let mut hasher = Xxh64::new(0);
+    let mut buffer = [0; 2 * 1024 * 1024]; // 1MB缓冲
 
     loop {
         let bytes_read = file.read(&mut buffer)?;
@@ -61,16 +62,22 @@ fn compute_xxh3(path: &Path) -> Result<String, CustomError> {
     Ok(format!("{:x}", hash))
 }
 
-fn process_file(path: &Path, hash_map: &mut HashMap<String, String>) -> Result<(), CustomError> {
+fn process_file(
+    path: &Path,
+    hash_map: &mut HashMap<String, String>,
+    verbose: &bool,
+) -> Result<(), CustomError> {
     let hash_str = compute_xxh3(path)?;
     let first_eight = &hash_str[..8];
 
     if let Some(existing) = hash_map.get(&hash_str) {
-        println!(
-            "Duplicate found: {} (same as {}), removing...",
-            path.display(),
-            existing
-        );
+        if *verbose {
+            println!(
+                "Duplicate found: {} (same as {}), removing...",
+                path.display(),
+                existing
+            );
+        }
         fs::remove_file(path)?;
         return Ok(());
     }
@@ -95,15 +102,32 @@ fn process_file(path: &Path, hash_map: &mut HashMap<String, String>) -> Result<(
 
     hash_map.insert(hash_str, new_path.to_string_lossy().into_owned());
 
-    println!("Renamed: {} -> {}", path.display(), new_path.display());
+    if *verbose {
+        println!("Renamed: {} -> {}", path.display(), new_path.display());
+    }
 
     Ok(())
+}
+
+fn count_files(dir: &Path) -> io::Result<usize> {
+    let mut count = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            count += count_files(&path)?;
+        } else {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 fn process_directory(
     dir: &str,
     hash_map: &mut HashMap<String, String>,
     verbose: &bool,
+    pb: &ProgressBar,
 ) -> Result<(), CustomError> {
     let dir_path = Path::new(dir);
     let dir_iter = fs::read_dir(dir_path)?;
@@ -118,14 +142,22 @@ fn process_directory(
         };
         let path = entry.path();
         if path.is_file() {
-            if let Err(e) = process_file(&path, hash_map) {
+            let file_name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            pb.set_message(file_name); // 设置当前文件名到进度条
+            if let Err(e) = process_file(&path, hash_map, verbose) {
                 eprintln!("{}", e);
             }
+            pb.inc(1);
         } else if path.is_dir() {
             if let Err(e) = process_directory(
                 path.to_str().ok_or(CustomError::InvalidPath)?,
                 hash_map,
                 verbose,
+                pb,
             ) {
                 eprintln!("{}", e);
             }
@@ -143,7 +175,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(CustomError::InvalidPath.into());
     }
 
+    let total_files = count_files(Path::new(&args.directory)).unwrap_or(0);
+    let pb = ProgressBar::new(total_files as u64);
+    let style = ProgressStyle::default_bar()
+        .template("[{elapsed_precise}] {bar:40.cyan/blue} {pos}/{len} (ETA: {eta}) {msg}")? // 添加{msg}
+        .progress_chars("=> ");
+    pb.set_style(style);
+
     let mut hash_map = HashMap::new();
-    process_directory(&args.directory, &mut hash_map, &args.verbose)?;
+    process_directory(&args.directory, &mut hash_map, &args.verbose, &pb)?;
+    pb.finish();
     Ok(())
 }

@@ -39,7 +39,7 @@ impl From<io::Error> for CustomError {
 #[derive(Parser, Debug)]
 #[clap(
     version = "1.0",
-    author = "MoYan <moyanjdc@moyanjdc.top>",
+    author = "MoYan <moyan@moyanjdc.top>",
     about = "Rename files in a directory to avoid duplicates"
 )]
 struct Cli {
@@ -53,7 +53,6 @@ struct Cli {
     threads: usize,
 }
 
-// compute_xxh64 函数保持不变
 fn compute_xxh64(path: &Path) -> Result<String, CustomError> {
     let mut file = File::open(path)?;
     let mut hasher = Xxh64::new(0);
@@ -129,7 +128,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     // --- 3. 使用 walkdir 收集所有文件路径 ---
-    // 这取代了之前手写的 count_files 和 walk_directory
     println!("Finding all files to process...");
     let files_to_process: Vec<PathBuf> = WalkDir::new(root_path)
         .into_iter()

@@ -1,6 +1,6 @@
 use clap::Parser;
 use indicatif::{ProgressBar, ProgressStyle};
-use rayon::prelude::*; // <-- 1. 引入 Rayon 的核心 trait
+use rayon::prelude::*;
 use std::{
     collections::HashMap,
     error::Error,
@@ -8,9 +8,9 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex}, // <-- 仍然需要 Arc 和 Mutex 来共享状态
+    sync::{Arc, Mutex},
 };
-use walkdir::WalkDir; // <-- 2. 引入 walkdir
+use walkdir::WalkDir;
 use xxhash_rust::xxh64::Xxh64;
 
 #[derive(Debug)]
@@ -20,7 +20,6 @@ enum CustomError {
     RenameError(String),
 }
 
-// ... CustomError 的 impl 保持不变 ...
 impl std::fmt::Display for CustomError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -49,6 +48,9 @@ struct Cli {
 
     #[clap(short, long)]
     verbose: bool,
+
+    #[clap(short = 't', long, default_value_t = num_cpus::get())] // 默认使用系统逻辑核心数
+    threads: usize,
 }
 
 // compute_xxh64 函数保持不变
@@ -156,11 +158,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("Starting parallel processing with Rayon...");
 
-    // --- 4. 使用 Rayon 并行处理所有文件 ---
-    files_to_process
-        .par_iter() // <-- 将 Vec 的迭代器转换为并行迭代器
-        .for_each(|path| {
-            // for_each 会在 Rayon 的线程池上并发执行这个闭包
+    // 创建自定义线程池
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(args.threads)
+        .build()
+        .expect("Failed to create thread pool");
+
+    // 使用自定义线程池执行任务
+    pool.install(|| {
+        files_to_process.par_iter().for_each(|path| {
             let file_name_for_pb = path
                 .file_name()
                 .unwrap_or_default()
@@ -171,8 +177,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Err(e) = process_file(path, &hash_map, args.verbose) {
                 eprintln!("Error processing file {}: {}", path.display(), e);
             }
-            pb.inc(1); // 每个文件处理完后，原子地增加进度条
+            pb.inc(1);
         });
+    });
 
     pb.finish_with_message("Processing complete.");
     Ok(())

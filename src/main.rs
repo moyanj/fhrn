@@ -1,13 +1,16 @@
 use clap::Parser;
 use indicatif::{ProgressBar, ProgressStyle};
+use rayon::prelude::*; // <-- 1. 引入 Rayon 的核心 trait
 use std::{
     collections::HashMap,
     error::Error,
     ffi::OsStr,
     fs::{self, File},
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex}, // <-- 仍然需要 Arc 和 Mutex 来共享状态
 };
+use walkdir::WalkDir; // <-- 2. 引入 walkdir
 use xxhash_rust::xxh64::Xxh64;
 
 #[derive(Debug)]
@@ -17,6 +20,7 @@ enum CustomError {
     RenameError(String),
 }
 
+// ... CustomError 的 impl 保持不变 ...
 impl std::fmt::Display for CustomError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -26,9 +30,7 @@ impl std::fmt::Display for CustomError {
         }
     }
 }
-
 impl std::error::Error for CustomError {}
-
 impl From<io::Error> for CustomError {
     fn from(err: io::Error) -> Self {
         CustomError::IoError(err)
@@ -49,10 +51,11 @@ struct Cli {
     verbose: bool,
 }
 
+// compute_xxh64 函数保持不变
 fn compute_xxh64(path: &Path) -> Result<String, CustomError> {
     let mut file = File::open(path)?;
     let mut hasher = Xxh64::new(0);
-    let mut buffer = [0; 2 * 1024 * 1024]; // 2MB缓冲
+    let mut buffer = vec![0; 2 * 1024 * 1024];
 
     loop {
         let bytes_read = file.read(&mut buffer)?;
@@ -68,13 +71,15 @@ fn compute_xxh64(path: &Path) -> Result<String, CustomError> {
 
 fn process_file(
     path: &Path,
-    hash_map: &mut HashMap<String, String>,
-    verbose: &bool,
+    hash_map: &Arc<Mutex<HashMap<String, String>>>,
+    verbose: bool,
 ) -> Result<(), CustomError> {
     let hash_str = compute_xxh64(path)?;
 
-    if let Some(existing) = hash_map.get(&hash_str) {
-        if *verbose {
+    let mut map = hash_map.lock().unwrap();
+
+    if let Some(existing) = map.get(&hash_str) {
+        if verbose {
             println!(
                 "Duplicate found: {} (same as {}), removing...",
                 path.display(),
@@ -103,68 +108,10 @@ fn process_file(
         ))
     })?;
 
-    hash_map.insert(hash_str, new_path.to_string_lossy().into_owned());
+    map.insert(hash_str, new_path.to_string_lossy().into_owned());
 
-    if *verbose {
+    if verbose {
         println!("Renamed: {} -> {}", path.display(), new_path.display());
-    }
-
-    Ok(())
-}
-
-fn count_files(dir: &Path) -> io::Result<usize> {
-    let mut count = 0;
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_dir() {
-            count += count_files(&path)?;
-        } else {
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-fn process_directory(
-    dir: &str,
-    hash_map: &mut HashMap<String, String>,
-    verbose: &bool,
-    pb: &ProgressBar,
-) -> Result<(), CustomError> {
-    let dir_path = Path::new(dir);
-    let dir_iter = fs::read_dir(dir_path)?;
-
-    for entry in dir_iter {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => {
-                eprintln!("Error reading directory entry: {}", e);
-                continue;
-            }
-        };
-        let path = entry.path();
-        if path.is_file() {
-            let file_name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            pb.set_message(file_name); // 设置当前文件名到进度条
-            if let Err(e) = process_file(&path, hash_map, verbose) {
-                eprintln!("{}", e);
-            }
-            pb.inc(1);
-        } else if path.is_dir() {
-            if let Err(e) = process_directory(
-                path.to_str().ok_or(CustomError::InvalidPath)?,
-                hash_map,
-                verbose,
-                pb,
-            ) {
-                eprintln!("{}", e);
-            }
-        }
     }
 
     Ok(())
@@ -172,21 +119,61 @@ fn process_directory(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Cli::parse();
+    let root_path = Path::new(&args.directory);
 
-    let metadata = fs::metadata(&args.directory).map_err(|_| CustomError::InvalidPath)?;
+    let metadata = fs::metadata(root_path).map_err(|_| CustomError::InvalidPath)?;
     if !metadata.is_dir() {
         return Err(CustomError::InvalidPath.into());
     }
 
-    let total_files = count_files(Path::new(&args.directory)).unwrap_or(0);
-    let pb = ProgressBar::new(total_files as u64);
+    // --- 3. 使用 walkdir 收集所有文件路径 ---
+    // 这取代了之前手写的 count_files 和 walk_directory
+    println!("Finding all files to process...");
+    let files_to_process: Vec<PathBuf> = WalkDir::new(root_path)
+        .into_iter()
+        .filter_map(Result::ok) // 忽略读取时发生错误的条目
+        .filter(|e| e.file_type().is_file()) // 只保留文件
+        .map(|e| e.into_path()) // 将 DirEntry 转换为 PathBuf
+        .collect();
+
+    if files_to_process.is_empty() {
+        println!("No files found to process.");
+        return Ok(());
+    }
+
+    // --- 初始化进度条 ---
+    let total_files = files_to_process.len() as u64;
+    let pb = ProgressBar::new(total_files);
     let style = ProgressStyle::default_bar()
-        .template("{msg} [{elapsed_precise}] {bar:40.cyan/blue} {pos}/{len} (ETA: {eta}) ")? // 添加{msg}
+        .template(
+            "{msg} [{elapsed_precise}] {bar:40.cyan/blue} {pos}/{len} ({percent}%, ETA: {eta})",
+        )?
         .progress_chars("=> ");
     pb.set_style(style);
 
-    let mut hash_map = HashMap::new();
-    process_directory(&args.directory, &mut hash_map, &args.verbose, &pb)?;
-    pb.finish();
+    // --- 设置共享状态 ---
+    let hash_map = Arc::new(Mutex::new(HashMap::new()));
+
+    println!("Starting parallel processing with Rayon...");
+
+    // --- 4. 使用 Rayon 并行处理所有文件 ---
+    files_to_process
+        .par_iter() // <-- 将 Vec 的迭代器转换为并行迭代器
+        .for_each(|path| {
+            // for_each 会在 Rayon 的线程池上并发执行这个闭包
+            let file_name_for_pb = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            pb.set_message(file_name_for_pb);
+
+            if let Err(e) = process_file(path, &hash_map, args.verbose) {
+                eprintln!("Error processing file {}: {}", path.display(), e);
+            }
+            pb.inc(1); // 每个文件处理完后，原子地增加进度条
+        });
+
+    pb.finish_with_message("Processing complete.");
     Ok(())
 }

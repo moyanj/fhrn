@@ -51,6 +51,9 @@ struct Cli {
 
     #[clap(short = 't', long, default_value_t = num_cpus::get())] // 默认使用系统逻辑核心数
     threads: usize,
+
+    #[clap(long)] // 新增dry-run参数
+    dry_run: bool,
 }
 
 fn compute_xxh64(path: &Path) -> Result<String, CustomError> {
@@ -74,6 +77,7 @@ fn process_file(
     path: &Path,
     hash_map: &Arc<Mutex<HashMap<String, String>>>,
     verbose: bool,
+    dry_run: bool,
 ) -> Result<(), CustomError> {
     let hash_str = compute_xxh64(path)?;
 
@@ -100,6 +104,14 @@ fn process_file(
 
     let new_path = path.with_file_name(format!("{}{}", hash_str, ext));
 
+    if dry_run {
+        println!(
+            "Dry run: Would rename {} to {}",
+            path.display(),
+            new_path.display()
+        );
+        return Ok(());
+    }
     fs::rename(path, &new_path).map_err(|e| {
         CustomError::RenameError(format!(
             "Failed to rename {} to {}: {}",
@@ -172,7 +184,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .to_string();
             pb.set_message(file_name_for_pb);
 
-            if let Err(e) = process_file(path, &hash_map, args.verbose) {
+            if let Err(e) = process_file(path, &hash_map, args.verbose, args.dry_run) {
                 eprintln!("Error processing file {}: {}", path.display(), e);
             }
             pb.inc(1);

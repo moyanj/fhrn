@@ -52,7 +52,7 @@ struct Cli {
     #[clap(short = 't', long, default_value_t = num_cpus::get())] // 默认使用系统逻辑核心数
     threads: usize,
 
-    #[clap(long)] // 新增dry-run参数
+    #[clap(long)]
     dry_run: bool,
 }
 

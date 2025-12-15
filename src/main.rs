@@ -43,21 +43,27 @@ impl From<io::Error> for CustomError {
     about = "Rename files in a directory to avoid duplicates"
 )]
 struct Cli {
+    /// The directory to process
     #[clap(required = true)]
     directory: String,
 
+    /// Verbose output
     #[clap(short, long)]
     verbose: bool,
 
-    #[clap(short = 't', long, default_value_t = num_cpus::get())] // 默认使用系统逻辑核心数
+    /// Number of threads to use
+    #[clap(short, long, default_value_t = num_cpus::get())] // 默认使用系统逻辑核心数
     threads: usize,
 
+    /// Dry run mode
     #[clap(long)]
     dry_run: bool,
 
+    /// Do not delete duplicate files
     #[clap(short, long)]
     no_delete: bool,
 
+    /// Do not rename files
     #[clap(short, long)]
     no_rename: bool,
 }

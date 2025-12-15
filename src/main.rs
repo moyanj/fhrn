@@ -54,6 +54,12 @@ struct Cli {
 
     #[clap(long)]
     dry_run: bool,
+
+    #[clap(short, long)]
+    no_delete: bool,
+
+    #[clap(short, long)]
+    no_rename: bool,
 }
 
 fn compute_xxh64(path: &Path) -> Result<String, CustomError> {
@@ -78,6 +84,8 @@ fn process_file(
     hash_map: &Arc<Mutex<HashMap<String, String>>>,
     verbose: bool,
     dry_run: bool,
+    no_delete: bool,
+    no_rename: bool,
 ) -> Result<(), CustomError> {
     let hash_str = compute_xxh64(path)?;
 
@@ -91,7 +99,10 @@ fn process_file(
                 existing
             );
         }
-        fs::remove_file(path)?;
+        if !no_delete {
+            return Ok(());
+        }
+
         return Ok(());
     }
 
@@ -112,14 +123,16 @@ fn process_file(
         );
         return Ok(());
     }
-    fs::rename(path, &new_path).map_err(|e| {
-        CustomError::RenameError(format!(
-            "Failed to rename {} to {}: {}",
-            path.display(),
-            new_path.display(),
-            e
-        ))
-    })?;
+    if !no_rename {
+        fs::rename(path, &new_path).map_err(|e| {
+            CustomError::RenameError(format!(
+                "Failed to rename {} to {}: {}",
+                path.display(),
+                new_path.display(),
+                e
+            ))
+        })?;
+    }
 
     map.insert(hash_str, new_path.to_string_lossy().into_owned());
 
@@ -166,7 +179,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // --- 设置共享状态 ---
     let hash_map = Arc::new(Mutex::new(HashMap::new()));
 
-    println!("Starting parallel processing with Rayon...");
+    println!("Starting processing...");
 
     // 创建自定义线程池
     let pool = rayon::ThreadPoolBuilder::new()
@@ -184,7 +197,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .to_string();
             pb.set_message(file_name_for_pb);
 
-            if let Err(e) = process_file(path, &hash_map, args.verbose, args.dry_run) {
+            if let Err(e) = process_file(
+                path,
+                &hash_map,
+                args.verbose,
+                args.dry_run,
+                args.no_delete,
+                args.no_rename,
+            ) {
                 eprintln!("Error processing file {}: {}", path.display(), e);
             }
             pb.inc(1);

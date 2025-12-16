@@ -38,7 +38,7 @@ impl From<io::Error> for CustomError {
 
 #[derive(Parser, Debug)]
 #[clap(
-    version = "1.0",
+    version,
     author = "MoYan <moyan@moyanjdc.top>",
     about = "Rename files in a directory to avoid duplicates"
 )]

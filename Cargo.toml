@@ -1,7 +1,13 @@
 [package]
 name = "fhrn"
 version = "0.1.0"
-edition = "2024"
+edition = "2018"
+authors = ["Moyan <MoYan <moyan@moyanjdc.top>"]
+description = "File Hash Renamer"
+license = "MIT"
+repository = "https://github.com/moyanj/fhrn"
+keywords = ["file", "hash", "rename", "deduplicate", "cli"]
+categories = ["command-line-utilities", "filesystem"]
 
 [dependencies]
 clap = { version = "4.5.32", features = ["derive"] }
